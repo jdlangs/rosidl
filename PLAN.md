@@ -82,8 +82,18 @@ remains.
 
 ## Design Decisions
 
-### Registry format
-A registry is a git repository with the layout:
+### Source formats
+The fetch module supports two source layouts:
+
+**1. Real ROS package repos** — the repo (or a subdirectory) is a standard ROS
+package with `.msg`/`.srv`/`.action` files and a `package.xml`. Dependencies
+are parsed from `<depend>`, `<build_depend>`, and `<exec_depend>` tags in
+`package.xml`, filtered to interface-like packages (names matching `*_msgs`,
+`*_srvs`, `*_interfaces`, etc.). The `.msg` files are passed through
+`rosidl_adapter` during generation, just like a normal ROS build.
+
+**2. Registry repos** — a curated git repository with pre-converted `.idl`
+files:
 ```
 <package_name>/
   msg/<TypeName>.idl
@@ -91,8 +101,9 @@ A registry is a git repository with the layout:
   action/<TypeName>.idl
   DEPS            # one package name per line (direct dependencies)
 ```
-The `DEPS` file lists direct dependency package names so the fetcher can
-recursively resolve transitive dependencies without parsing IDL.
+
+Both layouts are auto-detected: if a `package.xml` exists, deps are parsed from
+it; if a `DEPS` file exists, deps are read from that.
 
 The fetch function accepts a `GIT_TAG` parameter (branch, tag, or commit hash)
 for reproducible builds. When a commit hash is used, the fetched IDL is pinned
@@ -148,82 +159,75 @@ field (and vice versa — unless marked optional in a future version).
 Implements a CMake function:
 ```cmake
 rosidl_fetch_remote_interfaces(
-  REGISTRY_URL <git_url_or_local_path>
-  [GIT_TAG <branch_tag_or_commit_hash>]
+  GIT_URL <git_url_or_local_path>
+  [GIT_TAG <branch_tag_or_commit_hash>]   # default: "main"
   PACKAGES pkg1 pkg2 ...
 )
 ```
 
+`REGISTRY_URL` is accepted as an alias for `GIT_URL` for readability when
+pointing at a registry-format repo.
+
 Logic (pseudocode):
 ```
 function rosidl_fetch_remote_interfaces():
-    set clone_dir = ${CMAKE_CURRENT_BINARY_DIR}/_rosidl_remote/_registry
+    set base_dir = ${CMAKE_CURRENT_BINARY_DIR}/_rosidl_remote
 
-    if REGISTRY_URL is a local path:
-        set clone_dir = REGISTRY_URL  # use directly, no clone
+    if GIT_URL is a local directory path:
+        set clone_dir = GIT_URL  # use directly, no clone
     else:
-        # Clone/fetch the registry repo once
+        set clone_dir = ${base_dir}/<sanitized_url>
         if not exists ${clone_dir}/.git:
-            execute_process(git clone --depth 1 ${REGISTRY_URL} ${clone_dir})
-        if GIT_TAG:
-            execute_process(git -C ${clone_dir} fetch origin ${GIT_TAG})
-            execute_process(git -C ${clone_dir} checkout ${GIT_TAG})
+            git clone --depth 1 --branch ${GIT_TAG} ${GIT_URL} ${clone_dir}
+        else:
+            git fetch + checkout ${GIT_TAG}
 
     for each package in PACKAGES:
         _rosidl_fetch_resolve_package(${package} ${clone_dir})
 
-function _rosidl_fetch_resolve_package(package, registry_dir):
+function _rosidl_fetch_resolve_package(package, clone_dir):
     find_package(${package} QUIET)
     if found:
         return  # use installed version
 
-    set pkg_dir = ${registry_dir}/${package}
-    if not exists ${pkg_dir}:
-        message(FATAL_ERROR "Package ${package} not found in registry")
+    # Auto-detect package root: try ${clone_dir}/${package}/ first
+    # (monorepo/registry), then ${clone_dir}/ itself (single-package repo).
+    # A directory is a valid package root if it has package.xml, DEPS,
+    # or any of msg/ srv/ action/ subdirectories.
+    pkg_dir = <detected root>
 
-    # Parse DEPS, recursively resolve each dep (same find_package-first logic)
-    if exists ${pkg_dir}/DEPS:
-        file(READ ${pkg_dir}/DEPS _deps_content)
-        foreach dep in _deps_content:
-            _rosidl_fetch_resolve_package(${dep} ${registry_dir})
+    # Collect interface files: glob msg/*.msg, srv/*.srv, action/*.action,
+    # and *.idl variants from the package root.
+    interface_files = glob(${pkg_dir}/{msg,srv,action}/*.{msg,srv,action,idl})
 
-    # Glob for IDL files in the package directory
-    file(GLOB_RECURSE _idl_files RELATIVE ${pkg_dir} "${pkg_dir}/*.idl")
+    # Parse deps: if DEPS file exists, read it (one name per line).
+    # If package.xml exists, extract <depend>/<build_depend>/<exec_depend>
+    # filtered to interface-like package names (*_msgs, *_interfaces, etc.).
+    dependencies = parse_deps(${pkg_dir})
 
-    # Set the variables that rosidl_generate_interfaces expects
-    set(${package}_FOUND TRUE PARENT_SCOPE)
-    set(${package}_IDL_FILES ${_idl_files} PARENT_SCOPE)
-    # Point rosidl_find_package_idl to our directory
-    set(${package}_DIR ${pkg_dir} PARENT_SCOPE)
-    set(${package}_DATADIR ${pkg_dir} PARENT_SCOPE)
-    # Track which packages were fetched remotely (not found locally)
-    set_property(GLOBAL APPEND PROPERTY _ROSIDL_REMOTE_PACKAGES ${package})
+    # Export to parent scope
+    set(${package}_FOUND TRUE)
+    set(${package}_REMOTE_IDL_DIR ${pkg_dir})
+    set(${package}_REMOTE_INTERFACE_FILES ${interface_files})
+    set(${package}_REMOTE_DEPENDENCIES ${dependencies})
+    append to global property _ROSIDL_REMOTE_PACKAGES
 ```
 
-**Key detail**: `rosidl_find_package_idl()` looks for IDL files at
-`${pkg_DATADIR}/${idl_file}` or `${pkg_DIR}/../${idl_file}`. We set `_DATADIR`
-to point directly at our download cache so the existing function finds them
-without modification.
+Note: unlike the installed-package variables (`_IDL_FILES`, `_DIR`,
+`_DATADIR`), remote packages use `_REMOTE_*` variables. This keeps them
+distinct from normally-installed packages and signals to
+`rosidl_generate_remote_interfaces()` that a sub-build is needed. The
+`_REMOTE_INTERFACE_FILES` list may contain `.msg` files (not just `.idl`) —
+`rosidl_adapter` handles the conversion during the sub-build.
 
-**Testing**:
-- Create a test fixture: a local directory with a mock registry layout
-  (a `builtin_interfaces` package with `msg/Time.idl`)
-- Write a CMake test project that calls `rosidl_fetch_remote_interfaces()` with
-  the local fixture path as `REGISTRY_URL`
-- Verify that the expected CMake variables are set correctly
-- Verify fallback: when `find_package()` succeeds, no download occurs
-- Verify recursive dep resolution: fetching `std_msgs` also resolves
-  `builtin_interfaces` from DEPS
-- Test can be run with: `cd build && cmake <test_project_path>` — the test is
-  a CMake configure-time test, not a runtime test
+**Testing**: tested as part of Checkpoint 2 (the fetch is only useful when
+paired with generation).
 
 **Deliverables**:
 - `rosidl_cmake/cmake/rosidl_fetch_remote_interfaces.cmake`
 - Modify `rosidl_cmake/rosidl_cmake-extras.cmake` to include the new module
-- Test fixture directory + test CMakeLists.txt
 
-> **Checkpoint**: Commit and wait for user review. Verify CMake configure works
-> with both the local-fallback and remote-fetch paths.
+> **Checkpoint**: Commit together with Checkpoint 2.
 
 ---
 
@@ -271,38 +275,115 @@ time:
 ```cmake
 # Pseudocode for the generated sub-CMakeLists.txt
 cmake_minimum_required(VERSION 3.20)
-project(std_msgs)  # <-- foreign package name
+project(moveit_msgs)  # <-- foreign package name
 find_package(ament_cmake REQUIRED)
-find_package(rosidl_cmake REQUIRED)
-# ... find_package for each dependency ...
+find_package(rosidl_default_generators REQUIRED)
+# ... find_package for each interface dependency ...
 rosidl_generate_interfaces(${PROJECT_NAME}
-  ${idl_files}
+  # .msg files use base:relative tuple format since they're not relative
+  # to CMAKE_CURRENT_SOURCE_DIR — they live in the clone directory
+  "${clone_dir}:msg/MoveItErrorCodes.msg"
+  "${clone_dir}:msg/..."
   DEPENDENCIES ${deps}
   SKIP_INSTALL
   SKIP_GROUP_MEMBERSHIP_CHECK
 )
+ament_package()  # may be needed for generator extensions to fire
 ```
 
-**Risk**: `add_subdirectory()` with a generated CMakeLists.txt may interact
-poorly with colcon's build isolation or ament's package hook system. If this
-proves problematic during implementation, fall back to **Option A** using
-CMake 3.25+ `block(SCOPE_FOR VARIABLES)` to temporarily override `PROJECT_NAME`
-within the parent build. This is the first thing to validate in this checkpoint.
+**Risks / unknowns** (to validate early):
+
+1. `add_subdirectory()` with a generated CMakeLists.txt may interact poorly
+   with colcon's build isolation or ament's package hook system. If this
+   proves problematic, fall back to **Option A** using CMake 3.25+
+   `block(SCOPE_FOR VARIABLES)` to temporarily override `PROJECT_NAME`
+   within the parent build.
+
+2. `rosidl_generate_interfaces` calls `_rosidl_cmake_register_package_hook()`
+   and `ament_execute_extensions("rosidl_generate_idl_interfaces")`. The
+   generators (C, C++, typesupport, type_description) must be found before
+   this point. Using `find_package(rosidl_default_generators REQUIRED)` should
+   pull them all in, but verify it works in the sub-build context.
+
+3. `rosidl_generate_interfaces` may need `ament_package()` called after it
+   for the registered hooks to fire. Or it may work without it because the
+   extensions are executed inline (not deferred). Test this first.
+
+4. The generated targets/libraries from the sub-build are visible to the
+   parent build via `add_subdirectory()`, but the include paths and link
+   targets may need manual plumbing. Verify that a target in the parent can
+   `#include` and link against the sub-build's generated libraries.
+
+### Concrete test: moveit_msgs
+
+The test target for Checkpoints 1+2 is **moveit_msgs** from
+`https://github.com/moveit/moveit_msgs.git` (branch `ros2`).
+
+This is a real-world ROS package with `.msg`/`.srv`/`.action` files and a
+`package.xml`. It exercises:
+- Cloning from a real GitHub repo
+- Parsing `package.xml` for dependencies
+- Handling `.msg` files (rosidl_adapter conversion during the sub-build)
+- The `find_package()` fallback for installed deps
+
+**Dependency situation** (on a standard rolling desktop install):
+
+| Package | Installed? |
+|---------|-----------|
+| geometry_msgs | yes |
+| std_msgs | yes |
+| sensor_msgs | yes |
+| shape_msgs | yes |
+| trajectory_msgs | yes |
+| action_msgs | yes |
+| service_msgs | yes |
+| object_recognition_msgs | **no** (available in apt: `ros-rolling-object-recognition-msgs`) |
+| octomap_msgs | **no** (available in apt: `ros-rolling-octomap-msgs`) |
+
+For the initial test, install the two missing deps via apt so we can validate
+the full pipeline without also needing recursive remote generation. Recursive
+remote generation of transitive deps is a follow-on enhancement.
+
+**Test package**: `~/Workspaces/rosidl_remote_ws/src/rosidl_remote_interface_tests/`
+
+```cmake
+project(rosidl_remote_interface_tests)
+find_package(ament_cmake REQUIRED)
+find_package(rosidl_cmake REQUIRED)
+
+rosidl_fetch_remote_interfaces(
+  GIT_URL "https://github.com/moveit/moveit_msgs.git"
+  GIT_TAG ros2
+  PACKAGES moveit_msgs
+)
+
+rosidl_generate_remote_interfaces(${PROJECT_NAME}_remote
+  REMOTE_PACKAGES moveit_msgs
+)
+```
+
+**Success criteria**:
+- CMake configure completes without error
+- The sub-build generates C/C++ headers for moveit_msgs types
+- A trivial `main.cpp` that `#include`s a generated moveit_msgs header compiles
+  and links successfully
 
 **Testing**:
-- Extend the test from Checkpoint 1: after fetching `builtin_interfaces` from the
-  mock registry, generate the types locally
-- Verify that the C/C++ headers and libraries are produced in the build tree
-- Verify that a downstream target can `#include` the generated headers and link
-  against the generated library
-- Run with `catkin build` or `colcon build` in a minimal workspace
+```bash
+# Install missing deps first
+sudo apt install ros-rolling-object-recognition-msgs ros-rolling-octomap-msgs
+# Build
+colcon build --packages-select rosidl_remote_interface_tests
+```
 
 **Deliverables**:
+- `rosidl_cmake/cmake/rosidl_fetch_remote_interfaces.cmake`
 - `rosidl_cmake/cmake/rosidl_generate_remote_interfaces.cmake`
-- Test project that fetches + generates + compiles against foreign types
+- Modify `rosidl_cmake/rosidl_cmake-extras.cmake` to include both new modules
+- `rosidl_remote_interface_tests/` test package with moveit_msgs fetch + build
 
 > **Checkpoint**: Commit and wait for user review. This is the most architecturally
-> significant step — the foreign sub-build approach needs validation.
+> significant step — the sub-build approach and real-repo fetching need validation.
 
 ---
 
@@ -475,7 +556,8 @@ adapters:
 
 ## Checkpoint 5: Integration Test — End-to-End
 
-Create a complete integration test package that exercises the full pipeline:
+Extend `rosidl_remote_interface_tests/` (created in Checkpoint 2 for
+moveit_msgs) to exercise the full pipeline including TypeAdapter generation.
 
 ```
 rosidl_remote_interface_tests/
@@ -483,42 +565,33 @@ rosidl_remote_interface_tests/
   package.xml
   type_adapters.yaml
   include/
-    test_types/header.hpp    # native C++ types
-    test_types/time.hpp
+    test_types/robot_state.hpp    # native C++ types adapting moveit_msgs
   src/
-    test_types/__init__.py   # native Python types
+    test_types/__init__.py        # native Python types
   test/
-    test_cpp_adapter.cpp     # C++ round-trip tests
-    test_py_adapter.py       # Python round-trip tests
-  test_registry/             # mock registry fixture
-    builtin_interfaces/
-      MANIFEST
-      DEPS
-      msg/Time.idl
-    std_msgs/
-      MANIFEST
-      DEPS
-      msg/Header.idl
-      msg/String.idl
+    test_cpp_adapter.cpp          # C++ round-trip tests
+    test_py_adapter.py            # Python round-trip tests
 ```
 
-The CMakeLists.txt:
+The CMakeLists.txt extends the Checkpoint 2 test:
 ```cmake
 project(rosidl_remote_interface_tests)
+find_package(ament_cmake REQUIRED)
 find_package(rosidl_cmake REQUIRED)
 
-# Fetch from local mock registry
+# Fetch moveit_msgs from GitHub
 rosidl_fetch_remote_interfaces(
-  REGISTRY_URL "${CMAKE_CURRENT_SOURCE_DIR}/test_registry"
-  PACKAGES std_msgs builtin_interfaces
+  GIT_URL "https://github.com/moveit/moveit_msgs.git"
+  GIT_TAG ros2
+  PACKAGES moveit_msgs
 )
 
 # Generate the foreign types locally
 rosidl_generate_remote_interfaces(${PROJECT_NAME}_remote
-  REMOTE_PACKAGES std_msgs builtin_interfaces
+  REMOTE_PACKAGES moveit_msgs
 )
 
-# Generate type adapters
+# Generate type adapters for selected moveit_msgs types
 rosidl_generate_type_adapters(${PROJECT_NAME}_adapters
   ADAPTER_MAPPING_FILE "${CMAKE_CURRENT_SOURCE_DIR}/type_adapters.yaml"
 )
@@ -529,11 +602,11 @@ rosidl_generate_type_adapters(${PROJECT_NAME}_adapters
 **Testing**:
 - `colcon build --packages-select rosidl_remote_interface_tests`
 - `colcon test --packages-select rosidl_remote_interface_tests`
-- Verify: fetching from mock registry, fallback to installed, foreign type
-  generation, adapter generation, C++ round-trip, Python round-trip
+- Verify: remote fetch, foreign type generation, adapter generation,
+  C++ round-trip, Python round-trip
 
 **Deliverables**:
-- Complete `rosidl_remote_interface_tests/` package
+- Extended `rosidl_remote_interface_tests/` package with adapter tests
 - Passing integration tests
 
 > **Checkpoint**: Commit and wait for user review. Full feature demo.
@@ -544,8 +617,8 @@ rosidl_generate_type_adapters(${PROJECT_NAME}_adapters
 
 Each checkpoint has its own testable deliverable. The test progression is:
 
-1. **Checkpoint 1**: CMake configure-time test (does the fetch work?)
-2. **Checkpoint 2**: CMake build test (do foreign types compile?)
+1. **Checkpoints 1+2**: End-to-end fetch + build test with moveit_msgs (does
+   cloning, dep parsing, sub-build generation, and compilation work?)
 3. **Checkpoint 3**: gtest (do C++ adapters convert correctly?)
 4. **Checkpoint 4**: pytest (do Python converters work?)
 5. **Checkpoint 5**: Integration (does everything compose?)
