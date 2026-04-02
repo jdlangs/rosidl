@@ -1,0 +1,38 @@
+Start testing: Apr 02 12:49 CDT
+----------------------------------------------------------
+1/1 Testing: test_generator
+1/1 Test: test_generator
+Command: "/usr/bin/python3" "-u" "/opt/ros/rolling/share/ament_cmake_test/cmake/run_test.py" "/home/josh/Workspaces/rosidl_remote_ws/src/rosidl/rosidl_generator_type_adapter/build/rosidl_generator_type_adapter/test_results/rosidl_generator_type_adapter/test_generator.xunit.xml" "--package-name" "rosidl_generator_type_adapter" "--output-file" "/home/josh/Workspaces/rosidl_remote_ws/src/rosidl/rosidl_generator_type_adapter/build/rosidl_generator_type_adapter/ament_cmake_pytest/test_generator.txt" "--env" "PYTHONDONTWRITEBYTECODE=1" "--command" "/usr/bin/python3" "-u" "-m" "pytest" "/home/josh/Workspaces/rosidl_remote_ws/src/rosidl/rosidl_generator_type_adapter/test/test_generator.py" "-o" "cache_dir=/home/josh/Workspaces/rosidl_remote_ws/src/rosidl/rosidl_generator_type_adapter/build/rosidl_generator_type_adapter/ament_cmake_pytest/test_generator/.cache" "--junit-xml=/home/josh/Workspaces/rosidl_remote_ws/src/rosidl/rosidl_generator_type_adapter/build/rosidl_generator_type_adapter/test_results/rosidl_generator_type_adapter/test_generator.xunit.xml" "--junit-prefix=rosidl_generator_type_adapter"
+Directory: /home/josh/Workspaces/rosidl_remote_ws/src/rosidl/rosidl_generator_type_adapter
+"test_generator" start time: Apr 02 12:49 CDT
+Output:
+----------------------------------------------------------
+-- run_test.py: extra environment variables:
+ - PYTHONDONTWRITEBYTECODE=1
+-- run_test.py: invoking following command in '/home/josh/Workspaces/rosidl_remote_ws/src/rosidl/rosidl_generator_type_adapter':
+ - /usr/bin/python3 -u -m pytest /home/josh/Workspaces/rosidl_remote_ws/src/rosidl/rosidl_generator_type_adapter/test/test_generator.py -o cache_dir=/home/josh/Workspaces/rosidl_remote_ws/src/rosidl/rosidl_generator_type_adapter/build/rosidl_generator_type_adapter/ament_cmake_pytest/test_generator/.cache --junit-xml=/home/josh/Workspaces/rosidl_remote_ws/src/rosidl/rosidl_generator_type_adapter/build/rosidl_generator_type_adapter/test_results/rosidl_generator_type_adapter/test_generator.xunit.xml --junit-prefix=rosidl_generator_type_adapter
+============================= test session starts ==============================
+platform linux -- Python 3.12.3, pytest-7.4.4, pluggy-1.4.0
+cachedir: build/rosidl_generator_type_adapter/ament_cmake_pytest/test_generator/.cache
+rootdir: /home/josh/Workspaces/rosidl_remote_ws/src/rosidl/rosidl_generator_type_adapter
+plugins: ament-copyright-0.20.3, launch-testing-ros-0.29.6, launch-testing-3.9.6, ament-flake8-0.20.3, ament-mypy-0.20.3, ament-pep257-0.20.3, ament-xmllint-0.20.3, ament-lint-0.20.3, colcon-core-0.20.1, cov-4.1.0
+collected 3 items
+
+test/test_generator.py ...                                               [100%]
+
+- generated xml file: /home/josh/Workspaces/rosidl_remote_ws/src/rosidl/rosidl_generator_type_adapter/build/rosidl_generator_type_adapter/test_results/rosidl_generator_type_adapter/test_generator.xunit.xml -
+============================== 3 passed in 0.07s ===============================
+-- run_test.py: return code 0
+-- run_test.py: verify result file '/home/josh/Workspaces/rosidl_remote_ws/src/rosidl/rosidl_generator_type_adapter/build/rosidl_generator_type_adapter/test_results/rosidl_generator_type_adapter/test_generator.xunit.xml'
+<end of output>
+Test time =   0.29 sec
+----------------------------------------------------------
+Test Passed.
+"test_generator" end time: Apr 02 12:49 CDT
+"test_generator" time elapsed: 00:00:00
+----------------------------------------------------------
+
+End testing: Apr 02 12:49 CDT
+
+pytest =   0.29 sec*proc
+
