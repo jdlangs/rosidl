@@ -535,7 +535,7 @@ the JSON arguments file.
 
 ---
 
-## Checkpoint 4: Python Converter Generation
+## Checkpoint 4: Python Converter Generation [IMPLEMENTED]
 
 Add Python converter output to the same `rosidl_generator_type_adapter` package.
 
@@ -588,7 +588,7 @@ adapters:
 
 ---
 
-## Checkpoint 5: Integration Test — End-to-End
+## Checkpoint 5: Integration Test — End-to-End [IMPLEMENTED]
 
 Extend `rosidl_remote_interface_tests/` (created in Checkpoint 2 for
 moveit_msgs) to exercise the full pipeline including TypeAdapter generation.
