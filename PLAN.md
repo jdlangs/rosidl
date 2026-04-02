@@ -550,13 +550,50 @@ Each checkpoint has its own testable deliverable. The test progression is:
 4. **Checkpoint 4**: pytest (do Python converters work?)
 5. **Checkpoint 5**: Integration (does everything compose?)
 
-**Environment requirement**: The user must invoke builds in an environment where:
-- `colcon` or `catkin` build tools are available
-- `ament_cmake`, `rosidl_cmake`, `rosidl_generator_c`, `rosidl_generator_cpp`,
-  and `rosidl_runtime_c/cpp` are findable
-- For Checkpoint 3+ C++ adapter tests: `rclcpp` is findable (or tests are
-  limited to direct convert function calls without pub/sub)
+All checkpoints can be tested automatically by Claude within the development
+environment.
 
-If the build environment does not have these, stop and inform the user rather
-than attempting workarounds.
+### Environment setup
+
+The user must launch Claude from a shell with `/opt/ros/rolling/setup.bash`
+sourced (or equivalent). Verify by checking that `$ROS_DISTRO` is set and
+`cmake --find-package -DNAME=ament_cmake ...` succeeds. If the environment is
+not sourced, stop and ask the user rather than attempting workarounds.
+
+Available in `/opt/ros/rolling/`: `ament_cmake`, `rosidl_cmake`,
+`rosidl_generator_c/cpp`, `rosidl_runtime_c/cpp`, `rclcpp`, `rcl`, `rmw`,
+`std_msgs`, `builtin_interfaces`, `ament_cmake_gtest`. Note:
+`test_interface_files` is **not** installed — tests should use `std_msgs` and
+`builtin_interfaces` IDL files from the rolling install or from the mock
+registry fixture.
+
+### Workspace layout
+
+Test builds use a colcon workspace at `~/Workspaces/rosidl_remote_ws/`. The
+workspace layout is set up by the user. Test packages (Checkpoints 1-2
+configure-time tests, Checkpoint 5 integration tests) live under
+`~/Workspaces/rosidl_remote_ws/src/`.
+
+```
+~/Workspaces/rosidl_remote_ws/
+  src/
+    rosidl/  (this repo)
+    rosidl_remote_interface_tests/  (Checkpoint 5 integration test package)
+  build/
+  install/
+  log/
+```
+
+### How to run tests
+
+**Checkpoints 1-2** (CMake-level tests): Create a minimal test project under
+the workspace, configure with `colcon build --packages-select <test_pkg>`, and
+inspect cmake output + build artifacts.
+
+**Checkpoints 3-5** (gtest / pytest / integration): `colcon build` then
+`colcon test --packages-select <pkg> && colcon test-result --verbose`.
+
+**Python unit tests** (generator logic): Can run standalone with
+`python3 -m pytest` — no ROS env required for testing YAML parsing, field
+mapping logic, or template rendering in isolation.
 
