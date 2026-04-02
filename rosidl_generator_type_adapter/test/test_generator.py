@@ -126,6 +126,142 @@ def test_generate_header_adapter():
         assert 'dst.frame_id = src.frame_id;' in content
 
 
+def test_generate_python_converter():
+    """Test generating a Python converter for std_msgs/msg/String."""
+    template_dir = str(
+        pathlib.Path(__file__).parent.parent / 'resource')
+    std_msgs_share = _get_std_msgs_share()
+
+    with tempfile.TemporaryDirectory() as tmpdir:
+        mapping = {
+            'adapters': [{
+                'native_py_type': 'test_types.MyString',
+                'native_py_module': 'test_types',
+                'ros_type': 'std_msgs/msg/String',
+            }],
+        }
+        mapping_file = os.path.join(tmpdir, 'mapping.yaml')
+        with open(mapping_file, 'w') as f:
+            yaml.dump(mapping, f)
+
+        output_dir = os.path.join(tmpdir, 'output')
+        include_paths = [f'std_msgs:{std_msgs_share}']
+
+        generated = generate_type_adapters(
+            mapping_file=mapping_file,
+            include_paths=include_paths,
+            output_dir=output_dir,
+            template_dir=template_dir,
+        )
+
+        assert len(generated) == 1
+        content = pathlib.Path(generated[0]).read_text()
+
+        assert 'from std_msgs.msg import String as _RosType' in content
+        assert 'def to_ros(' in content
+        assert 'def from_ros(' in content
+        assert 'dst.data = src.data' in content
+
+
+def test_generate_python_converter_roundtrip():
+    """Test that the generated Python converter actually round-trips."""
+    import sys
+    import types
+
+    template_dir = str(
+        pathlib.Path(__file__).parent.parent / 'resource')
+    std_msgs_share = _get_std_msgs_share()
+
+    with tempfile.TemporaryDirectory() as tmpdir:
+        mapping = {
+            'adapters': [{
+                'native_py_type': 'test_native.MyString',
+                'native_py_module': 'test_native',
+                'ros_type': 'std_msgs/msg/String',
+            }],
+        }
+        mapping_file = os.path.join(tmpdir, 'mapping.yaml')
+        with open(mapping_file, 'w') as f:
+            yaml.dump(mapping, f)
+
+        output_dir = os.path.join(tmpdir, 'output')
+        include_paths = [f'std_msgs:{std_msgs_share}']
+
+        generated = generate_type_adapters(
+            mapping_file=mapping_file,
+            include_paths=include_paths,
+            output_dir=output_dir,
+            template_dir=template_dir,
+        )
+
+        # Create a mock native type module
+        test_native = types.ModuleType('test_native')
+
+        class MyString:
+            def __init__(self):
+                self.data = ''
+
+        test_native.MyString = MyString
+        sys.modules['test_native'] = test_native
+
+        try:
+            # Import the generated converter
+            converter_path = pathlib.Path(generated[0])
+            spec = __import__('importlib').util.spec_from_file_location(
+                'converter', converter_path)
+            converter = __import__('importlib').util.module_from_spec(spec)
+            spec.loader.exec_module(converter)
+
+            # Round-trip test
+            native = MyString()
+            native.data = 'hello from python'
+
+            ros_msg = converter.to_ros(native)
+            assert ros_msg.data == 'hello from python'
+
+            roundtripped = converter.from_ros(ros_msg)
+            assert roundtripped.data == 'hello from python'
+        finally:
+            del sys.modules['test_native']
+
+
+def test_generate_both_cpp_and_python():
+    """Test generating both C++ and Python from a single mapping."""
+    template_dir = str(
+        pathlib.Path(__file__).parent.parent / 'resource')
+    std_msgs_share = _get_std_msgs_share()
+
+    with tempfile.TemporaryDirectory() as tmpdir:
+        mapping = {
+            'adapters': [{
+                'native_type': 'test::MyString',
+                'native_header': 'test/my_string.hpp',
+                'native_py_type': 'test_types.MyString',
+                'native_py_module': 'test_types',
+                'ros_type': 'std_msgs/msg/String',
+            }],
+        }
+        mapping_file = os.path.join(tmpdir, 'mapping.yaml')
+        with open(mapping_file, 'w') as f:
+            yaml.dump(mapping, f)
+
+        output_dir = os.path.join(tmpdir, 'output')
+        include_paths = [f'std_msgs:{std_msgs_share}']
+
+        generated = generate_type_adapters(
+            mapping_file=mapping_file,
+            include_paths=include_paths,
+            output_dir=output_dir,
+            template_dir=template_dir,
+        )
+
+        # Should generate both a .hpp and a .py file
+        assert len(generated) == 2
+        extensions = {pathlib.Path(f).suffix for f in generated}
+        assert '.hpp' in extensions
+        assert '.py' in extensions
+
+
 def test_empty_mapping():
     """Test with an empty mapping file."""
     template_dir = str(
