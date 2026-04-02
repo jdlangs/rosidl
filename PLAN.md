@@ -152,7 +152,7 @@ field (and vice versa — unless marked optional in a future version).
 
 ---
 
-## Checkpoint 1: Remote IDL Fetching CMake Module
+## Checkpoint 1+2: Remote IDL Fetching & Foreign Type Generation [IMPLEMENTED]
 
 **New file**: `rosidl_cmake/cmake/rosidl_fetch_remote_interfaces.cmake`
 
@@ -227,11 +227,9 @@ paired with generation).
 - `rosidl_cmake/cmake/rosidl_fetch_remote_interfaces.cmake`
 - Modify `rosidl_cmake/rosidl_cmake-extras.cmake` to include the new module
 
-> **Checkpoint**: Commit together with Checkpoint 2.
+> **Checkpoint**: Committed together with Checkpoint 2 below.
 
----
-
-## Checkpoint 2: Generate Foreign Package Types Locally
+## Checkpoint 2 (merged above): Generate Foreign Package Types Locally
 
 When a package is fetched remotely, the user's build needs to generate C/C++
 code for those foreign types (since there's no installed library to link against).
@@ -384,6 +382,42 @@ colcon build --packages-select rosidl_remote_interface_tests
 
 > **Checkpoint**: Commit and wait for user review. This is the most architecturally
 > significant step — the sub-build approach and real-repo fetching need validation.
+
+### Implementation Notes (Checkpoints 1+2)
+
+Deviations from plan during implementation:
+
+1. **`ament_package()` not needed in sub-build**: The generators fire inline via
+   `ament_execute_extensions("rosidl_generate_idl_interfaces")` inside
+   `rosidl_generate_interfaces()`. No deferred hooks needed, so `ament_package()`
+   (and its required `package.xml`) are omitted from the generated sub-CMakeLists.
+
+2. **CMake scope propagation**: `_rosidl_fetch_resolve_package()` sets variables
+   via `PARENT_SCOPE`, which only reaches `rosidl_fetch_remote_interfaces()`'s
+   scope. An explicit re-export loop in `rosidl_fetch_remote_interfaces()`
+   propagates `_FOUND`, `_REMOTE_IDL_DIR`, `_REMOTE_INTERFACE_FILES`, and
+   `_REMOTE_DEPENDENCIES` to the caller's scope.
+
+3. **INTERFACE library for linking**: The umbrella target created by
+   `rosidl_generate_remote_interfaces()` is an `INTERFACE` library (not a
+   `CUSTOM` target) so consumers can `target_link_libraries()` against it.
+   It links the `__rosidl_generator_cpp`, `__rosidl_typesupport_cpp`, and
+   `__rosidl_generator_c` targets from each generated package.
+
+4. **Topological sort**: Implemented as documented, handles the case where
+   multiple remote packages depend on each other.
+
+5. **Risk items resolved**:
+   - Risk 1 (add_subdirectory interaction): Works correctly with colcon.
+   - Risk 2 (find_package in sub-build): `find_package(rosidl_default_generators)`
+     pulls in all generators correctly.
+   - Risk 3 (ament_package needed?): Not needed — generators fire inline.
+   - Risk 4 (include/link plumbing): Works automatically via
+     `add_subdirectory()` target visibility + INTERFACE library linking.
+
+6. **Python 3.10 vs 3.12**: The build environment has a uv-installed Python 3.10
+   that lacks `catkin_pkg`. Builds must pass `-DPython3_EXECUTABLE=/usr/bin/python3`
+   to use the system Python 3.12. This is an environment issue, not a code issue.
 
 ---
 
